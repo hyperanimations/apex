@@ -1,0 +1,6 @@
+{
+  "name": "Apex Atlas — 3D Real-World Driving",
+  "description": "Drive physics-simulated sports cars along real-world routes, elevations, and landmarks powered by Google Maps and Three.js.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
