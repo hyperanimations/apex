@@ -22,6 +22,7 @@ export interface HouseInteriorWorld {
     radius: number
   ) => {x: number; z: number; hit: boolean};
   isAtExitDoor: (x: number, y: number, z: number) => boolean;
+  isAtFoodCounter?: (x: number, y: number, z: number) => boolean;
   getRoomInfo: (x: number, y: number, z: number) => {room: string; floor: 1 | 2};
   clampCameraPos: (
     camPos: THREE.Vector3,
@@ -225,6 +226,225 @@ export function createHouseInterior(
 
   let ceilingFanGroup: THREE.Group | null = null;
   let exitMarkerRing: THREE.Mesh | null = null;
+
+  if (layoutMode === 'mcdonalds') {
+    // =========================================================================
+    // FULL 3D McDONALD'S RESTAURANT INTERIOR (COUNTER, KITCHEN, BOOTHS, MENUS)
+    // =========================================================================
+    const mcdTileTex = trackTex(
+      makePatternTexture(
+        128,
+        (ctx, s) => {
+          ctx.fillStyle = '#e2e8f0';
+          ctx.fillRect(0, 0, s, s);
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillRect(0, 0, s / 2, s / 2);
+          ctx.fillRect(s / 2, s / 2, s / 2, s / 2);
+          ctx.strokeStyle = 'rgba(100,116,139,0.25)';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(0, 0, s, s);
+        },
+        10,
+        8
+      )
+    );
+    const floorTileMat = trackMat(
+      new THREE.MeshStandardMaterial({map: mcdTileTex, roughness: 0.55, metalness: 0.05})
+    );
+    const mcdWallMat = trackMat(
+      new THREE.MeshStandardMaterial({color: 0xfef3c7, roughness: 0.85, side: THREE.DoubleSide})
+    );
+    const mcdRedMat = trackMat(
+      new THREE.MeshStandardMaterial({color: 0xdc2626, roughness: 0.45})
+    );
+    const mcdGoldMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        emissive: 0xeab308,
+        emissiveIntensity: 1.1,
+        roughness: 0.3,
+      })
+    );
+    const counterTopMat = trackMat(
+      new THREE.MeshStandardMaterial({color: 0x334155, roughness: 0.35, metalness: 0.25})
+    );
+    const steelMat = trackMat(
+      new THREE.MeshStandardMaterial({color: 0x94a3b8, roughness: 0.25, metalness: 0.85})
+    );
+    const foodCounterRingMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        emissive: 0xeab308,
+        emissiveIntensity: 1.3,
+        roughness: 0.3,
+      })
+    );
+
+    const menuBoardTex = trackTex(
+      makePatternTexture(512, (ctx) => {
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, 0, 512, 512);
+        ctx.fillStyle = '#b91c1c';
+        ctx.fillRect(14, 14, 484, 92);
+        ctx.fillStyle = '#facc15';
+        ctx.font = '900 44px Arial, sans-serif';
+        ctx.fillText("McDonald's MENU", 36, 76);
+
+        const items = [
+          ['BIG MAC MEAL', '$8.99'],
+          ['10pc McNUGGETS', '$6.49'],
+          ['QUARTER POUNDER', '$7.49'],
+          ['WORLD FAMOUS FRIES', '$3.29'],
+          ['OREO McFLURRY', '$3.99'],
+          ['McCHICKEN COMBO', '$6.99'],
+        ];
+        ctx.font = 'bold 28px Arial, sans-serif';
+        items.forEach(([name, price], idx) => {
+          const y = 164 + idx * 54;
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillText(name, 34, y);
+          ctx.fillStyle = '#facc15';
+          ctx.fillText(price, 385, y);
+        });
+      })
+    );
+    const menuBoardMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: menuBoardTex,
+        emissive: new THREE.Color(0x1e293b),
+        emissiveIntensity: 0.65,
+        roughness: 0.4,
+      })
+    );
+
+    const l1 = new THREE.PointLight(0xfff1d6, 11, 24, 2.0);
+    l1.position.set(0, 4.1, 2.5);
+    const l2 = new THREE.PointLight(0xffe4b5, 9.5, 22, 2.0);
+    l2.position.set(-6, 4.1, 1.0);
+    const l3 = new THREE.PointLight(0xffe4b5, 9.5, 22, 2.0);
+    l3.position.set(6, 4.1, 1.0);
+    const l4 = new THREE.PointLight(0xffffff, 8.5, 18, 2.0);
+    l4.position.set(0, 4.1, -4.5);
+    root.add(l1, l2, l3, l4);
+
+    // 20m x 16m Restaurant Floor & 4.6m High Ceiling
+    const CEIL_Y = 4.6;
+    addBox(root, 0, -0.1, 0, 20.4, 0.2, 16.4, floorTileMat);
+    addBox(upperCeilingGroup, 0, CEIL_Y + 0.1, 0, 20.6, 0.2, 16.6, whiteTrimMat);
+
+    // Perimeter Walls + Wide Front Entrance Door at Z = +7.8
+    addWallSegment(root, -10.2, -9.95, -8.0, 8.0, 0, CEIL_Y, mcdWallMat, 'both');
+    addWallSegment(root, 9.95, 10.2, -8.0, 8.0, 0, CEIL_Y, mcdWallMat, 'both');
+    addWallSegment(root, -10.0, 10.0, -8.1, -7.85, 0, CEIL_Y, mcdWallMat, 'both');
+    addWallSegment(root, -10.0, -1.6, 7.85, 8.1, 0, CEIL_Y, mcdWallMat, 'both');
+    addWallSegment(root, 1.6, 10.0, 7.85, 8.1, 0, CEIL_Y, mcdWallMat, 'both');
+    addWallSegment(root, -1.6, 1.6, 7.85, 8.1, 3.0, CEIL_Y - 3.0, mcdWallMat, 'both');
+
+    // Decorative Red Dado Trim Strip along side walls
+    addBox(root, -9.88, 1.15, 0, 0.08, 0.28, 15.8, mcdRedMat);
+    addBox(root, 9.88, 1.15, 0, 0.08, 0.28, 15.8, mcdRedMat);
+    addBox(root, 0, 1.15, -7.78, 19.6, 0.28, 0.08, mcdRedMat);
+
+    // Front Order Counter (X: -4.4..4.4, Z: -2.2)
+    addBox(root, 0, 0.52, -2.2, 8.8, 1.04, 1.05, mcdRedMat, true, true);
+    addBox(root, 0, 1.08, -2.2, 9.0, 0.1, 1.2, counterTopMat, true, true);
+    addPropCollider(-4.5, 4.5, -2.8, -1.6, 1);
+
+    // 3 Cash Registers + Food Trays on Counter
+    for (const rx of [-2.6, 0, 2.6]) {
+      addBox(root, rx, 1.34, -2.2, 0.45, 0.42, 0.35, blackMat);
+      addBox(root, rx + 0.65, 1.15, -1.9, 0.55, 0.04, 0.4, mcdRedMat);
+      addBox(root, rx + 0.65, 1.24, -1.9, 0.16, 0.14, 0.16, mcdGoldMat);
+    }
+
+    // Illuminated Overhead Menu Boards behind counter
+    for (const mx of [-2.8, 0, 2.8]) {
+      addBox(root, mx, 3.25, -4.4, 2.4, 1.55, 0.15, menuBoardMat);
+    }
+
+    // Kitchen Equipment & Golden Arches Wall Emblem (Z = -6.2)
+    addBox(root, 0, 0.48, -6.8, 8.5, 0.96, 1.1, steelMat);
+    addBox(root, -2.2, 1.3, -6.8, 1.4, 0.7, 0.9, steelMat);
+    addBox(root, 2.2, 1.3, -6.8, 1.4, 0.7, 0.9, steelMat);
+    addBox(root, 0, 3.3, -7.4, 8.6, 0.85, 1.2, steelMat);
+    addPropCollider(-9.9, 9.9, -7.8, -5.8, 1);
+
+    // Glowing Order Counter Marker Ring at (0, 0.05, -0.6)
+    const counterRing = new THREE.Mesh(
+      trackGeo(new THREE.RingGeometry(0.85, 1.08, 32)),
+      foodCounterRingMat
+    );
+    counterRing.rotation.x = -Math.PI / 2;
+    counterRing.position.set(0, 0.04, -0.6);
+    root.add(counterRing);
+
+    // Left & Right Dining Areas: Red Vinyl Booths + Yellow Tables
+    for (const side of [-1, 1]) {
+      for (const bz of [-1.2, 2.4, 5.4]) {
+        const tx = side * 7.2;
+        // Table
+        addBox(root, tx, 0.76, bz, 1.5, 0.08, 1.0, mcdGoldMat, true, true);
+        addBox(root, tx, 0.38, bz, 0.18, 0.76, 0.18, chromeMat);
+        // Two Red Booth Benches
+        addBox(root, tx, 0.45, bz - 0.85, 1.6, 0.9, 0.55, mcdRedMat, true, true);
+        addBox(root, tx, 0.45, bz + 0.85, 1.6, 0.9, 0.55, mcdRedMat, true, true);
+        addPropCollider(tx - 0.85, tx + 0.85, bz - 1.18, bz + 1.18, 1);
+      }
+    }
+
+    // McCafé / Soda & Condiment Island on East Side
+    addBox(root, 4.4, 0.5, 4.2, 1.8, 1.0, 1.0, counterTopMat, true, true);
+    addBox(root, 4.4, 1.3, 4.2, 1.1, 0.6, 0.65, steelMat);
+    addPropCollider(3.4, 5.4, 3.6, 4.8, 1);
+
+    // Exit Mat & Glowing Ring at Z = +7.0
+    addBox(root, 0, 0.02, 7.0, 2.4, 0.04, 1.1, mcdRedMat);
+    exitMarkerRing = new THREE.Mesh(
+      trackGeo(new THREE.RingGeometry(0.8, 1.0, 28)),
+      exitBeaconMat
+    );
+    exitMarkerRing.rotation.x = -Math.PI / 2;
+    exitMarkerRing.position.set(0, 0.05, 7.0);
+    root.add(exitMarkerRing);
+
+    return {
+      layoutMode,
+      houseLabel,
+      root,
+      spawnPos: {x: 0, y: 0, z: 5.4, headingRad: 0},
+      groundHeightAt: () => 0,
+      resolveCollision: (x, z, y, radius) =>
+        resolveInteriorColliders(colliders, x, z, y, radius, 99),
+      isAtExitDoor: (x, _y, z) => Math.hypot(x - 0, z - 7.0) <= 2.2,
+      isAtFoodCounter: (x, _y, z) => Math.hypot(x - 0, z - -0.6) <= 2.6,
+      getRoomInfo: (x, _y, z) => {
+        if (Math.abs(x) > 5.2) return {room: 'Dining Booths', floor: 1};
+        if (z < -1.2) return {room: 'Order Counter & Kitchen', floor: 1};
+        if (x > 2.5 && z > 2.5) return {room: 'McCafé & Soda Bar', floor: 1};
+        if (z > 4.8) return {room: 'Entrance Lobby', floor: 1};
+        return {room: 'Order Queue', floor: 1};
+      },
+      clampCameraPos: (camPos, _targetPos, _playerY, isAerial) => {
+        if (isAerial) return;
+        camPos.x = Math.max(-9.4, Math.min(9.4, camPos.x));
+        camPos.z = Math.max(-7.3, Math.min(7.3, camPos.z));
+        camPos.y = Math.min(camPos.y, CEIL_Y - 0.35);
+      },
+      updateEffects: (_dt, elapsed, _playerY, isAerial) => {
+        ceilingRoofGroup.visible = true;
+        upperCeilingGroup.visible = !isAerial;
+        if (exitMarkerRing) {
+          exitMarkerRing.scale.setScalar(1 + Math.sin(elapsed * 4) * 0.06);
+        }
+        counterRing.scale.setScalar(1 + Math.sin(elapsed * 5) * 0.08);
+      },
+      dispose: () => {
+        geometries.forEach((g) => g.dispose());
+        materials.forEach((m) => m.dispose());
+        textures.forEach((t) => t.dispose());
+      },
+    };
+  }
 
   if (layoutMode === 'placeholder') {
     // =========================================================================

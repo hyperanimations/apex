@@ -2,7 +2,13 @@ import React, {useEffect, useRef, useState} from 'react';
 import * as THREE from 'three';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {DrivingAudioEngine} from '../game/audio';
-import {MultiplayerSync, type MultiplayerPeer} from '../services/multiplayerSync';
+import {
+  DEFAULT_MULTIPLAYER_ROOM,
+  MultiplayerSync,
+  type MultiplayerPeer,
+  type MultiplayerSnapshotInfo,
+} from '../services/multiplayerSync';
+import {VEHICLE_PRESETS} from '../game/vehiclePresets';
 import {
   createHeroCarRig,
   createPlayerCharacterRig,
@@ -52,6 +58,7 @@ import type {
   HouseLayoutMode,
   OpenWorldSession,
   TimeOfDay,
+  VehicleId,
   VehiclePreset,
   VehicleTelemetry,
   ViewMode,
@@ -137,6 +144,9 @@ interface DrivingCanvasProps {
   onTelemetry: (t: VehicleTelemetry) => void;
   onFinish: (finalTelemetry: VehicleTelemetry) => void;
   onNpcDialogue: (info: NpcDialogueInfo) => void;
+  multiplayerRoomId?: string;
+  multiplayerDriverName?: string;
+  onMultiplayerInfo?: (info: MultiplayerSnapshotInfo) => void;
 }
 
 function probeSoftwareWebGL(): boolean {
@@ -239,6 +249,9 @@ export const DrivingCanvas: React.FC<DrivingCanvasProps> = ({
   onTelemetry,
   onFinish,
   onNpcDialogue,
+  multiplayerRoomId = DEFAULT_MULTIPLAYER_ROOM,
+  multiplayerDriverName = '',
+  onMultiplayerInfo,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -259,6 +272,8 @@ export const DrivingCanvas: React.FC<DrivingCanvasProps> = ({
   const onTelemetryRef = useRef(onTelemetry);
   const onFinishRef = useRef(onFinish);
   const onNpcDialogueRef = useRef(onNpcDialogue);
+  const onMultiplayerInfoRef = useRef(onMultiplayerInfo);
+  const multiplayerSyncRef = useRef<MultiplayerSync | null>(null);
 
   driveModeRef.current = driveMode;
   phaseRef.current = phase;
@@ -277,6 +292,7 @@ export const DrivingCanvas: React.FC<DrivingCanvasProps> = ({
   onTelemetryRef.current = onTelemetry;
   onFinishRef.current = onFinish;
   onNpcDialogueRef.current = onNpcDialogue;
+  onMultiplayerInfoRef.current = onMultiplayerInfo;
 
   const audioRef = useRef<DrivingAudioEngine | null>(null);
   const simRef = useRef<WorldSimulationState | null>(null);
@@ -289,6 +305,8 @@ export const DrivingCanvas: React.FC<DrivingCanvasProps> = ({
   const worldRef = useRef<BuiltRouteWorld | null>(null);
   const openWorldRef = useRef<OpenWorldManager | null>(null);
   const interiorRef = useRef<HouseInteriorWorld | null>(null);
+  const foodToastMsgRef = useRef<string | null>(null);
+  const foodToastTimerRef = useRef<number>(0);
   const savedOutsideRef = useRef<{
     doorX: number;
     doorY: number;
@@ -361,6 +379,16 @@ export const DrivingCanvas: React.FC<DrivingCanvasProps> = ({
     weaponSystemRef.current?.setWeapon(weaponId);
   }, [weaponId]);
 
+  useEffect(() => {
+    void multiplayerSyncRef.current?.setRoomId(multiplayerRoomId);
+  }, [multiplayerRoomId]);
+
+  useEffect(() => {
+    if (multiplayerDriverName.trim()) {
+      multiplayerSyncRef.current?.setDriverName(multiplayerDriverName);
+    }
+  }, [multiplayerDriverName]);
+
   const exitActiveHouse = () => {
     const scene = sceneRef.current;
     const sim = simRef.current;
@@ -406,7 +434,10 @@ export const DrivingCanvas: React.FC<DrivingCanvasProps> = ({
       houseLabel: door.label,
     };
 
-    const interior = createHouseInterior(houseLayoutModeRef.current, door.label);
+    const targetLayout = door.id.startsWith('mcdonalds-')
+      ? 'mcdonalds'
+      : houseLayoutModeRef.current;
+    const interior = createHouseInterior(targetLayout, door.label);
     interiorRef.current = interior;
     scene.add(interior.root);
 
@@ -428,12 +459,20 @@ export const DrivingCanvas: React.FC<DrivingCanvasProps> = ({
     audioRef.current?.playCarDoorOpen();
   };
 
-  // Hot-swap interior layout mode live if inside a house
+  // Hot-swap interior layout mode live if inside a house (skip if inside McDonald's)
   useEffect(() => {
     const interior = interiorRef.current;
     const scene = sceneRef.current;
     const sim = simRef.current;
-    if (!interior || !scene || !sim || interior.layoutMode === houseLayoutMode) return;
+    if (
+      !interior ||
+      !scene ||
+      !sim ||
+      interior.layoutMode === 'mcdonalds' ||
+      interior.layoutMode === houseLayoutMode
+    ) {
+      return;
+    }
     const label = interior.houseLabel;
     scene.remove(interior.root);
     interior.dispose();
@@ -464,16 +503,62 @@ export const DrivingCanvas: React.FC<DrivingCanvasProps> = ({
     if (interactNpcCounter === prevInteractNpcRef.current) return;
     prevInteractNpcRef.current = interactNpcCounter;
     const sim = simRef.current;
-    if (!sim || sim.inVehicle) return;
+    if (!sim) return;
 
-    // Inside a house: pressing E at front exit door steps back outside
+    const MCD_MEALS = [
+      'Big Mac Combo + Fries',
+      '10pc Chicken McNuggets Meal',
+      'Double Quarter Pounder w/ Cheese',
+      'Oreo McFlurry + World Famous Fries',
+      'McCrispy Deluxe Combo',
+    ];
+    const randomMeal = () => MCD_MEALS[Math.floor(Math.random() * MCD_MEALS.length)];
+
+    // Inside a vehicle: allow McDonald's Drive-Thru ordering when at Drive-Thru zone
+    if (sim.inVehicle) {
+      if (!interiorRef.current && driveModeRef.current === 'openworld') {
+        const dtPoint = openWorldRef.current?.getNearestDriveThru(sim.car.x, sim.car.z, 7.2);
+        if (dtPoint) {
+          const meal = randomMeal();
+          sim.car.totalScore += 350;
+          sim.car.boostTimer = Math.max(sim.car.boostTimer, 3.5);
+          foodToastMsgRef.current = `Drive-Thru: ${meal} (+350 PTS · McNitro!)`;
+          foodToastTimerRef.current = 3.6;
+          audioRef.current?.playCashRegister();
+          audioRef.current?.playEatBurger();
+          onNpcDialogueRef.current({
+            name: "McDonald's Drive-Thru",
+            line: `Order up: ${meal}! +350 PTS & 3.5s McNitro Turbo Boost activated!`,
+          });
+        }
+      }
+      return;
+    }
+
+    // Inside a house or McDonald's: pressing E at front counter orders food, or at welcome mat exits
     if (interiorRef.current) {
+      if (interiorRef.current.isAtFoodCounter?.(sim.player.x, sim.player.y, sim.player.z)) {
+        const meal = randomMeal();
+        sim.car.totalScore += 250;
+        foodToastMsgRef.current = `Counter Order: ${meal} (+250 PTS)`;
+        foodToastTimerRef.current = 3.5;
+        audioRef.current?.playCashRegister();
+        audioRef.current?.playEatBurger();
+        onNpcDialogueRef.current({
+          name: "McDonald's Front Counter",
+          line: `Here's your fresh ${meal}! +250 PTS · I'm lovin' it!`,
+        });
+        return;
+      }
       if (interiorRef.current.isAtExitDoor(sim.player.x, sim.player.y, sim.player.z)) {
         exitActiveHouse();
       } else {
         onNpcDialogueRef.current({
-          name: 'House Interior',
-          line: 'Walk to the front welcome mat to exit, or click Leave House.',
+          name: interiorRef.current.layoutMode === 'mcdonalds' ? "McDonald's Interior" : 'House Interior',
+          line:
+            interiorRef.current.layoutMode === 'mcdonalds'
+              ? 'Step up to the glowing Order Counter to order food, or walk to the red exit mat to leave.'
+              : 'Walk to the front welcome mat to exit, or click Leave House.',
         });
       }
       return;
@@ -921,14 +1006,73 @@ export const DrivingCanvas: React.FC<DrivingCanvasProps> = ({
     weatherSystemRef.current = weatherSys;
     scene.add(weatherSys.root);
 
-    const remotePeerMeshesRef = new Map<string, { carGroup: THREE.Group; playerGroup: THREE.Group }>();
+    interface RemotePeerRigEntry {
+      carRig: HeroCarRig;
+      playerRig: PlayerCharacterRig;
+      labelSprite: THREE.Sprite;
+      labelName: string;
+      carVariant: string;
+      curX: number;
+      curY: number;
+      curZ: number;
+      curHeading: number;
+    }
+
+    const createDriverBadgeSprite = (label: string): THREE.Sprite => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 64;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+        ctx.beginPath();
+        ctx.roundRect(8, 12, 240, 40, 10);
+        ctx.fill();
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 22px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label.slice(0, 18), 128, 33);
+      }
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.SpriteMaterial({
+        map: tex,
+        transparent: true,
+        depthTest: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.scale.set(3.4, 0.85, 1);
+      return sprite;
+    };
+
+    const disposeRemotePeerEntry = (entry: RemotePeerRigEntry) => {
+      scene.remove(entry.carRig.root);
+      scene.remove(entry.playerRig.root);
+      scene.remove(entry.labelSprite);
+      entry.carRig.dispose();
+      entry.playerRig.dispose();
+      const sMat = entry.labelSprite.material as THREE.SpriteMaterial;
+      sMat.map?.dispose();
+      sMat.dispose();
+    };
+
+    const remotePeerMeshesRef = new Map<string, RemotePeerRigEntry>();
     const remotePeersDataRef = { current: [] as MultiplayerPeer[] };
     const multiplayerSync = new MultiplayerSync(
-      'Driver_' + Math.random().toString(36).substring(2, 6),
-      (peers) => {
-        remotePeersDataRef.current = peers;
+      multiplayerRoomId,
+      (info) => {
+        remotePeersDataRef.current = info.peers;
+        onMultiplayerInfoRef.current?.(info);
       }
     );
+    if (multiplayerDriverName.trim()) {
+      multiplayerSync.setDriverName(multiplayerDriverName);
+    }
+    multiplayerSyncRef.current = multiplayerSync;
 
     // Pooled Drift Smoke (80 particles)
     const SMOKE_COUNT = 80;
@@ -1953,8 +2097,22 @@ export const DrivingCanvas: React.FC<DrivingCanvasProps> = ({
                 ? 1.2
                 : 0.35;
 
+          if (foodToastTimerRef.current > 0) {
+            foodToastTimerRef.current = Math.max(0, foodToastTimerRef.current - dt);
+          }
           stepOut.telemetry.weaponId = weaponIdRef.current;
           stepOut.telemetry.activeWeather = weatherState.condition;
+          stepOut.telemetry.nearDriveThru = Boolean(
+            !activeInterior &&
+              sim.inVehicle &&
+              isOpenWorld &&
+              activeOpenWorld?.getNearestDriveThru(sim.car.x, sim.car.z, 7.2)
+          );
+          stepOut.telemetry.nearFoodCounter = Boolean(
+            activeInterior?.isAtFoodCounter?.(sim.player.x, sim.player.y, sim.player.z)
+          );
+          stepOut.telemetry.foodToast =
+            foodToastTimerRef.current > 0 ? foodToastMsgRef.current : null;
 
           hudEmitAcc += dt;
           if (hudEmitAcc >= 0.05) {
@@ -2327,47 +2485,110 @@ export const DrivingCanvas: React.FC<DrivingCanvasProps> = ({
           ? Math.hypot(sim.car.vx, sim.car.vz) * 3.6
           : Math.hypot(sim.player.vx, sim.player.vz) * 3.6;
         const paintHexNum = parseInt(presetRef.current.paintHex.replace('#', ''), 16) || 0x3b82f6;
+        const activeX = sim.inVehicle ? sim.car.x : sim.player.x;
+        const activeY = sim.inVehicle ? sim.car.y : sim.player.y;
+        const activeZ = sim.inVehicle ? sim.car.z : sim.player.z;
+        const activeHeading = sim.inVehicle ? sim.car.headingRad : sim.player.headingRad;
 
         multiplayerSync.updateMyState({
           carVariant: presetRef.current.id,
           paintHex: paintHexNum,
-          x: sim.car.x,
-          y: sim.car.y,
-          z: sim.car.z,
-          headingRad: sim.car.headingRad,
-          speedKmh: speedKmh,
+          x: activeX,
+          y: activeY,
+          z: activeZ,
+          headingRad: activeHeading,
+          speedKmh,
           steerAngle: sim.car.steerAngle,
           wheelSpinRad: sim.car.wheelSpinRad,
           inVehicle: sim.inVehicle,
+          isBoosting: Boolean(sim.inVehicle && sim.car.boostTimer > 0),
           score: sim.car.totalScore,
         });
 
-        const activePeers = remotePeersDataRef.current;
-        const activePeerIds = new Set(activePeers.map(p => p.id));
-        remotePeerMeshesRef.forEach((meshes, id) => {
+        const insideBuilding = Boolean(interiorRef.current);
+        const activePeers = insideBuilding ? [] : remotePeersDataRef.current;
+        const activePeerIds = new Set(activePeers.map((p) => p.id));
+        remotePeerMeshesRef.forEach((entry, id) => {
           if (!activePeerIds.has(id)) {
-            scene.remove(meshes.carGroup);
-            scene.remove(meshes.playerGroup);
+            disposeRemotePeerEntry(entry);
             remotePeerMeshesRef.delete(id);
           }
         });
+
+        const lerpAlpha = 1 - Math.exp(-12 * dt);
         activePeers.forEach((peer) => {
-          let meshes = remotePeerMeshesRef.get(peer.id);
-          if (!meshes) {
-            const remoteCar = createHeroCarRig(presetRef.current, textures.contactShadowMap, isSoftwareGl);
+          let entry = remotePeerMeshesRef.get(peer.id);
+          if (!entry || entry.carVariant !== peer.carVariant) {
+            if (entry) {
+              disposeRemotePeerEntry(entry);
+              remotePeerMeshesRef.delete(peer.id);
+            }
+            const peerPreset =
+              VEHICLE_PRESETS[peer.carVariant as VehicleId] ?? presetRef.current;
+            const remoteCar = createHeroCarRig(
+              peerPreset,
+              textures.contactShadowMap,
+              isSoftwareGl
+            );
             const remotePlayer = createPlayerCharacterRig(textures.contactShadowMap);
+            const labelSprite = createDriverBadgeSprite(peer.name || 'Driver');
             scene.add(remoteCar.root);
             scene.add(remotePlayer.root);
-            meshes = { carGroup: remoteCar.root, playerGroup: remotePlayer.root };
-            remotePeerMeshesRef.set(peer.id, meshes);
+            scene.add(labelSprite);
+            entry = {
+              carRig: remoteCar,
+              playerRig: remotePlayer,
+              labelSprite,
+              labelName: peer.name || 'Driver',
+              carVariant: peer.carVariant,
+              curX: peer.x,
+              curY: peer.y,
+              curZ: peer.z,
+              curHeading: peer.headingRad,
+            };
+            remotePeerMeshesRef.set(peer.id, entry);
           }
-          meshes.carGroup.position.set(peer.x, peer.y, peer.z);
-          meshes.carGroup.rotation.set(0, -peer.headingRad, 0);
-          meshes.carGroup.visible = peer.inVehicle;
 
-          meshes.playerGroup.position.set(peer.x, peer.y, peer.z);
-          meshes.playerGroup.rotation.set(0, -peer.headingRad, 0);
-          meshes.playerGroup.visible = !peer.inVehicle;
+          if (peer.name && peer.name !== entry.labelName) {
+            scene.remove(entry.labelSprite);
+            const oldMat = entry.labelSprite.material as THREE.SpriteMaterial;
+            oldMat.map?.dispose();
+            oldMat.dispose();
+            entry.labelSprite = createDriverBadgeSprite(peer.name);
+            entry.labelName = peer.name;
+            scene.add(entry.labelSprite);
+          }
+
+          entry.curX += (peer.x - entry.curX) * lerpAlpha;
+          entry.curY += (peer.y - entry.curY) * lerpAlpha;
+          entry.curZ += (peer.z - entry.curZ) * lerpAlpha;
+          let headingDiff = peer.headingRad - entry.curHeading;
+          while (headingDiff > Math.PI) headingDiff -= Math.PI * 2;
+          while (headingDiff < -Math.PI) headingDiff += Math.PI * 2;
+          entry.curHeading += headingDiff * lerpAlpha;
+
+          entry.carRig.bodyPaintMat.color.setHex(peer.paintHex || 0x3b82f6);
+          entry.carRig.root.position.set(entry.curX, entry.curY, entry.curZ);
+          entry.carRig.root.rotation.set(0, -entry.curHeading, 0);
+          entry.carRig.frontLeftSteer.rotation.y = peer.steerAngle || 0;
+          entry.carRig.frontRightSteer.rotation.y = peer.steerAngle || 0;
+          for (const ws of entry.carRig.wheelSpins) {
+            ws.rotation.x = -(peer.wheelSpinRad || 0);
+          }
+          entry.carRig.nitroJetsGroup.visible = Boolean(peer.inVehicle && peer.isBoosting);
+          entry.carRig.interactRing.visible = false;
+          entry.carRig.root.visible = peer.inVehicle;
+
+          entry.playerRig.root.position.set(entry.curX, entry.curY, entry.curZ);
+          entry.playerRig.root.rotation.set(0, -entry.curHeading, 0);
+          entry.playerRig.root.visible = !peer.inVehicle;
+
+          entry.labelSprite.position.set(
+            entry.curX,
+            entry.curY + (peer.inVehicle ? 2.55 : 2.85),
+            entry.curZ
+          );
+          entry.labelSprite.visible = true;
         });
       }
 
@@ -2395,9 +2616,9 @@ export const DrivingCanvas: React.FC<DrivingCanvasProps> = ({
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       multiplayerSync.disconnect();
-      remotePeerMeshesRef.forEach((meshes) => {
-        scene.remove(meshes.carGroup);
-        scene.remove(meshes.playerGroup);
+      multiplayerSyncRef.current = null;
+      remotePeerMeshesRef.forEach((entry) => {
+        disposeRemotePeerEntry(entry);
       });
       remotePeerMeshesRef.clear();
       window.removeEventListener('keydown', onKeyDown, true);

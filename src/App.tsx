@@ -19,6 +19,15 @@ import {
   fetchOpenWorldNearbyPlaces,
   fetchRealDriveRoute,
 } from './services/googleMapsRoute';
+import {
+  signInWithGoogleForMultiplayer,
+  signOutMultiplayer,
+} from './services/firebase';
+import {
+  DEFAULT_MULTIPLAYER_ROOM,
+  sanitizeRoomId,
+  type MultiplayerSnapshotInfo,
+} from './services/multiplayerSync';
 import type {
   CameraMode,
   ComputedDriveRoute,
@@ -80,6 +89,9 @@ function createTelemetryForRoute(
     nearHouseExit: false,
     activeHouseRoom: null,
     activeHouseFloor: 1,
+    nearDriveThru: false,
+    nearFoodCounter: false,
+    foodToast: null,
     activeWeather: 'clear',
     carLat: firstNode?.lat ?? 37.7955,
     carLng: firstNode?.lng ?? -122.3937,
@@ -139,6 +151,9 @@ function createTelemetryForOpenWorld(
     nearHouseExit: false,
     activeHouseRoom: null,
     activeHouseFloor: 1,
+    nearDriveThru: false,
+    nearFoodCounter: false,
+    foodToast: null,
     activeWeather: 'clear',
     carLat: session?.originLatLng.lat ?? 37.7955,
     carLng: session?.originLatLng.lng ?? -122.3937,
@@ -230,7 +245,29 @@ const DrivingExperience: React.FC = () => {
     useState<HouseLayoutMode>('classic');
   const [npcDialogue, setNpcDialogue] = useState<NpcDialogueInfo | null>(null);
   const [weaponId, setWeaponId] = useState<WeaponId>('blaster');
+  const [multiplayerRoomId, setMultiplayerRoomId] = useState<string>(
+    DEFAULT_MULTIPLAYER_ROOM
+  );
+  const [multiplayerDriverName, setMultiplayerDriverName] = useState<string>('');
+  const [multiplayerInfo, setMultiplayerInfo] =
+    useState<MultiplayerSnapshotInfo | null>(null);
   const npcDialogueTimerRef = useRef<number | null>(null);
+
+  const handleMultiplayerSignIn = useCallback(async () => {
+    try {
+      await signInWithGoogleForMultiplayer();
+    } catch (err) {
+      console.error('Multiplayer sign-in failed:', err);
+    }
+  }, []);
+
+  const handleMultiplayerSignOut = useCallback(async () => {
+    try {
+      await signOutMultiplayer();
+    } catch (err) {
+      console.error('Multiplayer sign-out failed:', err);
+    }
+  }, []);
 
   const touchInputsRef = useRef<ControlInputs>({
     forward: false,
@@ -739,6 +776,9 @@ const DrivingExperience: React.FC = () => {
         onTelemetry={setTelemetry}
         onFinish={handleFinish}
         onNpcDialogue={handleNpcDialogue}
+        multiplayerRoomId={multiplayerRoomId}
+        multiplayerDriverName={multiplayerDriverName}
+        onMultiplayerInfo={setMultiplayerInfo}
       />
 
       {viewMode === 'streetview' && (
@@ -813,6 +853,14 @@ const DrivingExperience: React.FC = () => {
           weaponId={weaponId}
           onSelectWeapon={setWeaponId}
           onOpenTerrainGenerator={() => setTerrainGeneratorOpen(true)}
+          multiplayerInfo={multiplayerInfo}
+          multiplayerRoomId={multiplayerRoomId}
+          onChangeMultiplayerRoom={(next) =>
+            setMultiplayerRoomId(sanitizeRoomId(next))
+          }
+          onChangeDriverName={setMultiplayerDriverName}
+          onMultiplayerSignIn={handleMultiplayerSignIn}
+          onMultiplayerSignOut={handleMultiplayerSignOut}
         />
       )}
 

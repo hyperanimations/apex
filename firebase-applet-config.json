@@ -1,8 +1,12 @@
 {
-  "apiKey": "AIzaSyDummyKeyForApexDrive99",
-  "authDomain": "apex-drive-demo.firebaseapp.com",
-  "projectId": "apex-drive-demo",
-  "storageBucket": "apex-drive-demo.appspot.com",
-  "messagingSenderId": "1234567890",
-  "appId": "1:1234567890:web:abcdef"
+  "projectId": "magnificent-orbit-x91ww",
+  "appId": "1:1085352894435:web:3fa1c43da7db7365420ad6",
+  "apiKey": "AIzaSyAS6L6WJY6uDGYQgS2po3IfWD4C_zK0R8U",
+  "authDomain": "magnificent-orbit-x91ww.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-apexatlas3drealw-92532243-5c9d-4d66-817d-33ee93be0ac1",
+  "storageBucket": "magnificent-orbit-x91ww.firebasestorage.app",
+  "messagingSenderId": "1085352894435",
+  "measurementId": "",
+  "oAuthClientId": "1085352894435-h02i1tcjp49ns5o63m4m3suq3j148k0u.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
 }

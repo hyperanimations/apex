@@ -23,6 +23,14 @@ export interface OpenWorldLandmarkVisual {
   collected: boolean;
 }
 
+export interface DriveThruPoint {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  z: number;
+}
+
 export interface OpenWorldManager {
   root: THREE.Group;
   buildingMat: THREE.MeshStandardMaterial;
@@ -43,6 +51,11 @@ export interface OpenWorldManager {
     z: number,
     maxDist?: number
   ) => (HouseDoorPoint & {dist: number}) | null;
+  getNearestDriveThru: (
+    x: number,
+    z: number,
+    maxDist?: number
+  ) => (DriveThruPoint & {dist: number}) | null;
   updateEffects: (dt: number, elapsed: number) => void;
   setWetness: (wetness: number) => void;
   dispose: () => void;
@@ -82,6 +95,7 @@ interface ChunkData {
   group: THREE.Group;
   colliders: BuildingAABB[];
   houseDoors: HouseDoorPoint[];
+  driveThruPoints: DriveThruPoint[];
   chunkGeometries: THREE.BufferGeometry[];
 }
 
@@ -269,6 +283,92 @@ export function createOpenWorldManager(
     metalness: 0.12,
   });
 
+  // McDonald's Brand Materials & Procedural Signage
+  const mcdRedMat = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    roughness: 0.42,
+    metalness: 0.1,
+  });
+  const mcdDarkBrickMat = new THREE.MeshStandardMaterial({
+    color: 0x3b1f1a,
+    roughness: 0.85,
+    metalness: 0.05,
+  });
+  const mcdGoldMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    emissive: 0xeab308,
+    emissiveIntensity: 1.45,
+    roughness: 0.25,
+    metalness: 0.3,
+  });
+  const mcdGlassMat = new THREE.MeshStandardMaterial({
+    color: 0x7dd3fc,
+    emissive: 0xfef08a,
+    emissiveIntensity: 0.25,
+    transparent: true,
+    opacity: 0.72,
+    roughness: 0.12,
+    metalness: 0.2,
+  });
+  const mcdDriveThruRingMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    emissive: 0xef4444,
+    emissiveIntensity: 1.2,
+    roughness: 0.3,
+    transparent: true,
+    opacity: 0.85,
+  });
+
+  const makeMcdSignTex = (title: string, subtitle: string, bg: string, fg: string) => {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 256;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 512, 256);
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(8, 8, 496, 240);
+    // Golden Arches 'M'
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 16;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(42, 130);
+    ctx.quadraticCurveTo(64, 34, 86, 120);
+    ctx.quadraticCurveTo(108, 34, 130, 130);
+    ctx.stroke();
+
+    ctx.fillStyle = fg;
+    ctx.font = '900 46px Arial, sans-serif';
+    ctx.fillText(title, 154, 96);
+    ctx.fillStyle = '#fde047';
+    ctx.font = 'bold 28px Arial, sans-serif';
+    ctx.fillText(subtitle, 154, 146);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 22px Arial, sans-serif';
+    ctx.fillText('BIG MAC · FRIES · McFLURRY · DRIVE-THRU 24H', 36, 214);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    loadedTextures.push(tex);
+    return tex;
+  };
+
+  const mcdSignBoardMat = new THREE.MeshStandardMaterial({
+    map: makeMcdSignTex("McDonald's", 'OPEN 24 HOURS', '#b91c1c', '#ffffff'),
+    emissive: new THREE.Color(0x450a0a),
+    emissiveIntensity: 0.45,
+    roughness: 0.35,
+  });
+  const mcdMenuBoardMat = new THREE.MeshStandardMaterial({
+    map: makeMcdSignTex('DRIVE-THRU', 'PRESS E TO ORDER · +350 NITRO', '#1e293b', '#facc15'),
+    emissive: new THREE.Color(0x334155),
+    emissiveIntensity: 0.55,
+    roughness: 0.35,
+  });
+
   // Draped Google Maps Satellite Terrain Surface across WorldSeed bounds
   if (worldSeed) {
     const spanW = Math.max(800, worldSeed.bounds.widthMeters);
@@ -356,6 +456,13 @@ export function createOpenWorldManager(
     signalBackplateMat,
     hydrantMat,
     signYellowMat,
+    mcdRedMat,
+    mcdDarkBrickMat,
+    mcdGoldMat,
+    mcdGlassMat,
+    mcdDriveThruRingMat,
+    mcdSignBoardMat,
+    mcdMenuBoardMat,
     ...signalBuckets.flatMap((b) => [
       b.nsRed,
       b.nsYellow,
@@ -896,6 +1003,7 @@ export function createOpenWorldManager(
     const houseRoofTransforms: THREE.Matrix4[] = [];
     const houseDoorTransforms: THREE.Matrix4[] = [];
     const houseDoors: HouseDoorPoint[] = [];
+    const driveThruPoints: DriveThruPoint[] = [];
     const curbRimTransforms: THREE.Matrix4[] = [];
     const treeTransforms: THREE.Matrix4[] = [];
     const lampTransforms: {x: number; y: number; z: number; rotY: number}[] = [];
@@ -974,11 +1082,178 @@ export function createOpenWorldManager(
         curbRimTransforms.push(dummy.matrix.clone());
 
         const distBlockCenter = Math.hypot(worldX + qCenterX, worldZ + qCenterZ);
-        const isPark = qHash < 0.24;
+        const isMcDonaldsBlock =
+          sx === -1 &&
+          sz === -1 &&
+          Math.abs(cx) % 2 === 0 &&
+          Math.abs(cz) % 2 === 0;
+        const isPark = !isMcDonaldsBlock && qHash < 0.24;
         const isResidentialZone =
-          !isPark && (distBlockCenter > 220 || qHash > 0.56);
+          !isMcDonaldsBlock && !isPark && (distBlockCenter > 220 || qHash > 0.56);
 
-        if (isPark) {
+        if (isMcDonaldsBlock) {
+          // Iconic McDonald's Restaurant + Golden Arches Pylon + 24h Drive-Thru Lane
+          const bx = qCenterX + 8; // -37 (close to N-S intersection)
+          const bz = qCenterZ + 9; // -36 (front faces +Z toward main E-W road)
+          const gy = groundHeightAt(worldX + bx, worldZ + bz);
+          const w = 18;
+          const d = 14;
+          const h = 5.6;
+
+          // Asphalt Drive-Thru Parking Pad under entire McDonald's lot
+          const lotPad = new THREE.Mesh(flatStripeGeo, roadNSMat);
+          lotPad.position.set(qCenterX + 5, gy + 0.155, qCenterZ + 5);
+          lotPad.scale.set(36, 1, 32);
+          lotPad.receiveShadow = true;
+          group.add(lotPad);
+
+          // Main McDonald's Building (Dark brick lower + Signature Red upper fascia + Golden Roof Trim)
+          const bodyMesh = new THREE.Mesh(unitBoxGeo, mcdDarkBrickMat);
+          bodyMesh.position.set(bx, gy - 2.0, bz);
+          bodyMesh.scale.set(w, h + 2.0, d);
+          bodyMesh.castShadow = true;
+          bodyMesh.receiveShadow = true;
+          group.add(bodyMesh);
+
+          const fasciaMesh = new THREE.Mesh(unitBoxGeo, mcdRedMat);
+          fasciaMesh.position.set(bx, gy + h - 1.35, bz);
+          fasciaMesh.scale.set(w + 0.6, 1.45, d + 0.6);
+          fasciaMesh.castShadow = true;
+          group.add(fasciaMesh);
+
+          const goldTrimMesh = new THREE.Mesh(unitBoxGeo, mcdGoldMat);
+          goldTrimMesh.position.set(bx, gy + h + 0.1, bz);
+          goldTrimMesh.scale.set(w + 0.75, 0.24, d + 0.75);
+          group.add(goldTrimMesh);
+
+          // Front Glass Storefront + Entrance Double Door
+          const storefrontGlass = new THREE.Mesh(unitBoxGeo, mcdGlassMat);
+          storefrontGlass.position.set(bx, gy + 0.3, bz + d * 0.5 + 0.06);
+          storefrontGlass.scale.set(11.5, 3.2, 0.12);
+          group.add(storefrontGlass);
+
+          const doorFrame = new THREE.Mesh(unitBoxGeo, mcdRedMat);
+          doorFrame.position.set(bx, gy + 0.15, bz + d * 0.5 + 0.12);
+          doorFrame.scale.set(2.8, 2.7, 0.18);
+          group.add(doorFrame);
+
+          // Front Illuminated McDonald's Signboard
+          const frontSign = new THREE.Mesh(unitBoxGeo, mcdSignBoardMat);
+          frontSign.position.set(bx, gy + h - 1.3, bz + d * 0.5 + 0.36);
+          frontSign.scale.set(8.2, 2.4, 0.16);
+          group.add(frontSign);
+
+          // Rooftop 3D Golden Arches ('M')
+          const buildGoldenArches = (ax: number, ay: number, az: number, scale: number, rotY = 0) => {
+            const archGroup = new THREE.Group();
+            archGroup.position.set(ax, ay, az);
+            archGroup.rotation.y = rotY;
+            archGroup.scale.setScalar(scale);
+            const archGeo = new THREE.TorusGeometry(0.95, 0.2, 10, 22, Math.PI);
+            chunkGeos.push(archGeo);
+            const leftArch = new THREE.Mesh(archGeo, mcdGoldMat);
+            leftArch.position.set(-0.78, 0, 0);
+            leftArch.scale.set(0.85, 1.85, 1);
+            const rightArch = new THREE.Mesh(archGeo, mcdGoldMat);
+            rightArch.position.set(0.78, 0, 0);
+            rightArch.scale.set(0.85, 1.85, 1);
+            archGroup.add(leftArch, rightArch);
+            group.add(archGroup);
+          };
+
+          buildGoldenArches(bx, gy + h + 0.35, bz + d * 0.5 - 0.5, 1.25, 0);
+
+          // Roadside Giant Golden Arches Pylon Sign near the intersection corner (-16, -15)
+          const pylonX = -16.5;
+          const pylonZ = -15.5;
+          const pylonY = groundHeightAt(worldX + pylonX, worldZ + pylonZ);
+          const pylonPole = new THREE.Mesh(unitBoxGeo, lampPoleMat);
+          pylonPole.position.set(pylonX, pylonY, pylonZ);
+          pylonPole.scale.set(0.65, 10.5, 0.65);
+          pylonPole.castShadow = true;
+          group.add(pylonPole);
+
+          const pylonBoard = new THREE.Mesh(unitBoxGeo, mcdSignBoardMat);
+          pylonBoard.position.set(pylonX, pylonY + 7.2, pylonZ);
+          pylonBoard.scale.set(4.6, 2.3, 0.55);
+          group.add(pylonBoard);
+
+          buildGoldenArches(pylonX, pylonY + 9.8, pylonZ, 1.35, Math.PI * 0.25);
+
+          colliders.push({
+            minX: worldX + pylonX - 0.5,
+            maxX: worldX + pylonX + 0.5,
+            minZ: worldZ + pylonZ - 0.5,
+            maxZ: worldZ + pylonZ + 0.5,
+          });
+
+          // Building AABB Collider
+          colliders.push({
+            minX: worldX + bx - w * 0.5,
+            maxX: worldX + bx + w * 0.5,
+            minZ: worldZ + bz - d * 0.5,
+            maxZ: worldZ + bz + d * 0.5,
+          });
+
+          // Drive-Thru Pickup Window + Menu Board on East side of restaurant (x = bx + w/2 + 0.4)
+          const dtWinX = bx + w * 0.5 + 0.2;
+          const dtWinZ = bz - 1.5;
+          const dtWindow = new THREE.Mesh(unitBoxGeo, mcdGlassMat);
+          dtWindow.position.set(dtWinX, gy + 1.1, dtWinZ);
+          dtWindow.scale.set(0.25, 1.8, 2.6);
+          group.add(dtWindow);
+
+          const dtAwning = new THREE.Mesh(unitBoxGeo, mcdRedMat);
+          dtAwning.position.set(dtWinX + 0.9, gy + 2.8, dtWinZ);
+          dtAwning.scale.set(2.0, 0.24, 3.8);
+          group.add(dtAwning);
+
+          // Menu Board along Drive-Thru Lane
+          const menuX = bx + w * 0.5 + 5.6;
+          const menuZ = bz + 3.8;
+          const menuBoard = new THREE.Mesh(unitBoxGeo, mcdMenuBoardMat);
+          menuBoard.position.set(menuX, gy + 0.6, menuZ);
+          menuBoard.rotation.y = -Math.PI * 0.5;
+          menuBoard.scale.set(3.4, 2.0, 0.35);
+          group.add(menuBoard);
+
+          colliders.push({
+            minX: worldX + menuX - 0.4,
+            maxX: worldX + menuX + 0.4,
+            minZ: worldZ + menuZ - 1.7,
+            maxZ: worldZ + menuZ + 1.7,
+          });
+
+          // Glowing Drive-Thru Order Zone Ring on the asphalt lane
+          const dtSpotX = bx + w * 0.5 + 2.9;
+          const dtSpotZ = bz - 0.5;
+          const dtRingGeo = new THREE.RingGeometry(1.8, 2.35, 32);
+          dtRingGeo.rotateX(-Math.PI / 2);
+          chunkGeos.push(dtRingGeo);
+          const dtRing = new THREE.Mesh(dtRingGeo, mcdDriveThruRingMat);
+          dtRing.position.set(dtSpotX, gy + 0.22, dtSpotZ);
+          group.add(dtRing);
+
+          driveThruPoints.push({
+            id: `mcd-drivethru-${cx}-${cz}`,
+            label: "McDonald's Drive-Thru",
+            x: worldX + dtSpotX,
+            y: gy + 0.16,
+            z: worldZ + dtSpotZ,
+          });
+
+          // Storefront Entry Door Point (Press E on foot to walk inside McDonald's!)
+          const doorWorldX = worldX + bx;
+          const doorWorldZ = worldZ + bz + d * 0.5 + 1.65;
+          houseDoors.push({
+            id: `mcdonalds-${cx}-${cz}`,
+            label: "McDonald's Restaurant",
+            doorX: doorWorldX,
+            doorY: groundHeightAt(doorWorldX, doorWorldZ),
+            doorZ: doorWorldZ,
+            facingHeadingRad: 0,
+          });
+        } else if (isPark) {
           if (!inSatelliteCoverage) {
             const turfGeo = makeTerrainPlane(
               blockPadSize - 6,
@@ -1256,7 +1531,16 @@ export function createOpenWorldManager(
     }
 
     chunksGroup.add(group);
-    return {key, cx, cz, group, colliders, houseDoors, chunkGeometries: chunkGeos};
+    return {
+      key,
+      cx,
+      cz,
+      group,
+      colliders,
+      houseDoors,
+      driveThruPoints,
+      chunkGeometries: chunkGeos,
+    };
   };
 
   const getNearestHouseDoor = (
@@ -1275,6 +1559,29 @@ export function createOpenWorldManager(
           const dist = Math.hypot(hd.doorX - x, hd.doorZ - z);
           if (dist <= maxDist && (!best || dist < best.dist)) {
             best = {...hd, dist};
+          }
+        }
+      }
+    }
+    return best;
+  };
+
+  const getNearestDriveThru = (
+    x: number,
+    z: number,
+    maxDist = 6.2
+  ): (DriveThruPoint & {dist: number}) | null => {
+    const pCx = Math.round(x / CHUNK_SIZE);
+    const pCz = Math.round(z / CHUNK_SIZE);
+    let best: (DriveThruPoint & {dist: number}) | null = null;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const chunk = activeChunks.get(`${pCx + dx},${pCz + dz}`);
+        if (!chunk) continue;
+        for (const dt of chunk.driveThruPoints) {
+          const dist = Math.hypot(dt.x - x, dt.z - z);
+          if (dist <= maxDist && (!best || dist < best.dist)) {
+            best = {...dt, dist};
           }
         }
       }
@@ -1460,6 +1767,7 @@ export function createOpenWorldManager(
     groundHeightAt,
     getSurfaceAt,
     getNearestHouseDoor,
+    getNearestDriveThru,
     updateEffects: (_dt: number, elapsed: number) => {
       for (let i = 0; i < landmarkGates.length; i++) {
         const lg = landmarkGates[i];

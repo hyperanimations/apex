@@ -584,7 +584,7 @@ export const RoutePlannerModal: React.FC<RoutePlannerModalProps> = ({
               <Car className="w-3.5 h-3.5 text-amber-400" />
               Your Vehicle (Press F near your car or traffic to Enter / Steal)
             </h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 {VEHICLE_LIST.map((car) => {
                   const selected = car.id === selectedVehicleId;
                   return (
@@ -645,9 +645,8 @@ export const RoutePlannerModal: React.FC<RoutePlannerModalProps> = ({
                   House Interior Floorplan
                 </h3>
                 <p className="text-[11px] text-slate-400">
-                  Walk up to any residential house front door and press E to
-                  enter its 3D 2-story interior. Switch to the placeholder
-                  layout anytime.
+                  Walk up to any residential house or McDonald&apos;s restaurant door and press E to
+                  enter its 3D interior (or pull up to the McDonald&apos;s Drive-Thru in your car to order). Switch house layout anytime.
                 </p>
               </div>
             </div>

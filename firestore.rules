@@ -1,0 +1,153 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core security primitives
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoom(data, roomId) {
+      return data.keys().hasAll(['id', 'title', 'isPublic', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'title', 'isPublic', 'createdBy', 'createdAt'])
+        && data.id is string
+        && data.id == roomId
+        && data.id.size() <= 64
+        && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 64
+        && data.isPublic is bool
+        && data.createdBy is string
+        && data.createdBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPeer(data, roomId, peerId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'roomId', 'name', 'carVariant', 'paintHex',
+          'x', 'y', 'z', 'headingRad', 'speedKmh', 'steerAngle', 'wheelSpinRad',
+          'inVehicle', 'isBoosting', 'score', 'isPublic', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'roomId', 'name', 'carVariant', 'paintHex',
+          'x', 'y', 'z', 'headingRad', 'speedKmh', 'steerAngle', 'wheelSpinRad',
+          'inVehicle', 'isBoosting', 'score', 'isPublic', 'updatedAt'
+        ])
+        && data.id is string
+        && data.id == peerId
+        && data.id.size() <= 128
+        && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId.size() <= 128
+        && data.roomId is string
+        && data.roomId == roomId
+        && data.roomId.size() <= 64
+        && data.roomId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 32
+        && data.carVariant is string
+        && data.carVariant.size() >= 1
+        && data.carVariant.size() <= 32
+        && data.paintHex is number
+        && data.x is number
+        && data.y is number
+        && data.z is number
+        && data.headingRad is number
+        && data.speedKmh is number
+        && data.steerAngle is number
+        && data.wheelSpinRad is number
+        && data.inVehicle is bool
+        && data.isBoosting is bool
+        && data.score is number
+        && data.score >= 0
+        && data.isPublic is bool
+        && data.updatedAt is timestamp;
+    }
+
+    match /rooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId);
+      allow list: if isSignedIn() && resource.data.isPublic == true;
+
+      allow create: if isSignedIn()
+        && isValidId(roomId)
+        && isValidRoom(incoming(), roomId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(roomId)
+        && isValidRoom(incoming(), roomId)
+        && existing().createdBy == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'isPublic']);
+
+      allow delete: if isSignedIn()
+        && isValidId(roomId)
+        && existing().createdBy == request.auth.uid;
+
+      match /peers/{peerId} {
+        allow get: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(peerId)
+          && (peerId == request.auth.uid || resource.data.isPublic == true);
+
+        allow list: if isSignedIn()
+          && resource.data.isPublic == true
+          && exists(/databases/$(database)/documents/rooms/$(roomId));
+
+        allow create: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(peerId)
+          && peerId == request.auth.uid
+          && isValidPeer(incoming(), roomId, peerId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/rooms/$(roomId));
+
+        allow update: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(peerId)
+          && peerId == request.auth.uid
+          && existing().ownerId == request.auth.uid
+          && isValidPeer(incoming(), roomId, peerId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().roomId == existing().roomId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'carVariant', 'paintHex', 'x', 'y', 'z',
+            'headingRad', 'speedKmh', 'steerAngle', 'wheelSpinRad',
+            'inVehicle', 'isBoosting', 'score', 'isPublic', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/rooms/$(roomId));
+
+        allow delete: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(peerId)
+          && peerId == request.auth.uid
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

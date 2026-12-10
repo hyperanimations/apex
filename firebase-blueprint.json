@@ -1,0 +1,161 @@
+{
+  "entities": {
+    "MultiplayerRoom": {
+      "title": "MultiplayerRoom",
+      "description": "A shared 3D driving and open-world multiplayer room.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique room identifier slug.",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Human-readable room name.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the room is discoverable and joinable by authenticated drivers."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who initialized the room.",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["id", "title", "isPublic", "createdBy", "createdAt"]
+    },
+    "MultiplayerPeer": {
+      "title": "MultiplayerPeer",
+      "description": "Live vehicle and character transform/state for an authenticated multiplayer driver inside a room.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Peer document ID (matches owner Firebase Auth UID).",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this peer avatar.",
+          "maxLength": 128
+        },
+        "roomId": {
+          "type": "string",
+          "description": "Parent multiplayer room ID.",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Driver display name shown in multiplayer HUD and nameplate.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "carVariant": {
+          "type": "string",
+          "description": "Active VehicleId preset identifier.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "paintHex": {
+          "type": "number",
+          "description": "24-bit RGB integer paint color of the driver's vehicle."
+        },
+        "x": {
+          "type": "number",
+          "description": "World X coordinate in meters."
+        },
+        "y": {
+          "type": "number",
+          "description": "World Y elevation in meters."
+        },
+        "z": {
+          "type": "number",
+          "description": "World Z coordinate in meters."
+        },
+        "headingRad": {
+          "type": "number",
+          "description": "Yaw heading angle in radians."
+        },
+        "speedKmh": {
+          "type": "number",
+          "description": "Current speed in km/h."
+        },
+        "steerAngle": {
+          "type": "number",
+          "description": "Front wheel steering angle in radians."
+        },
+        "wheelSpinRad": {
+          "type": "number",
+          "description": "Accumulated wheel rotation in radians."
+        },
+        "inVehicle": {
+          "type": "boolean",
+          "description": "True if driving inside a car, false if walking on foot."
+        },
+        "isBoosting": {
+          "type": "boolean",
+          "description": "True when Shift/McNitro boost flames are active."
+        },
+        "score": {
+          "type": "number",
+          "description": "Cumulative session score."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether this peer broadcasts presence to room drivers."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server heartbeat timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "roomId",
+        "name",
+        "carVariant",
+        "paintHex",
+        "x",
+        "y",
+        "z",
+        "headingRad",
+        "speedKmh",
+        "steerAngle",
+        "wheelSpinRad",
+        "inVehicle",
+        "isBoosting",
+        "score",
+        "isPublic",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": {
+        "$ref": "#/entities/MultiplayerRoom"
+      },
+      "description": "Multiplayer room metadata documents."
+    },
+    "/rooms/{roomId}/peers/{peerId}": {
+      "schema": {
+        "$ref": "#/entities/MultiplayerPeer"
+      },
+      "description": "Live multiplayer driver states scoped to a specific room."
+    }
+  }
+}

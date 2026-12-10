@@ -37,8 +37,13 @@ import {
   Snowflake,
   CloudSun,
   Zap,
+  Utensils,
+  Users,
+  LogIn,
+  LogOut,
 } from 'lucide-react';
 import type {NpcDialogueInfo} from '../game/npcSystem';
+import type {MultiplayerSnapshotInfo} from '../services/multiplayerSync';
 import {WEAPON_SPECS} from '../game/weaponSystem';
 import type {
   CameraMode,
@@ -90,6 +95,12 @@ interface GameHudProps {
   weaponId: WeaponId;
   onSelectWeapon: (id: WeaponId) => void;
   onOpenTerrainGenerator: () => void;
+  multiplayerInfo: MultiplayerSnapshotInfo | null;
+  multiplayerRoomId: string;
+  onChangeMultiplayerRoom: (roomId: string) => void;
+  onChangeDriverName: (name: string) => void;
+  onMultiplayerSignIn: () => void;
+  onMultiplayerSignOut: () => void;
 }
 
 function formatTime(sec: number): string {
@@ -150,8 +161,17 @@ export const GameHud: React.FC<GameHudProps> = ({
   weaponId,
   onSelectWeapon,
   onOpenTerrainGenerator,
+  multiplayerInfo,
+  multiplayerRoomId,
+  onChangeMultiplayerRoom,
+  onChangeDriverName,
+  onMultiplayerSignIn,
+  onMultiplayerSignOut,
 }) => {
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [multiplayerOpen, setMultiplayerOpen] = useState(false);
+  const [roomInput, setRoomInput] = useState(multiplayerRoomId);
+  const [nameInput, setNameInput] = useState(multiplayerInfo?.driverName ?? '');
 
   const setTouchKey = (key: keyof ControlInputs, val: boolean) => {
     touchInputsRef.current[key] = val;
@@ -397,6 +417,44 @@ export const GameHud: React.FC<GameHudProps> = ({
                 )}
               </button>
             </div>
+
+            {/* Multiplayer Title Card Row */}
+            <div className="pt-2 border-t border-slate-800/90 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-slate-300">
+                <Users className="w-3.5 h-3.5 text-sky-400" />
+                {multiplayerInfo?.status === 'connected' ? (
+                  <span>
+                    Multiplayer Live ·{' '}
+                    <strong className="text-emerald-300">
+                      {multiplayerInfo.peers.length + 1} driver
+                      {multiplayerInfo.peers.length === 0 ? '' : 's'}
+                    </strong>{' '}
+                    in <span className="font-mono-num text-sky-300">{multiplayerInfo.roomId}</span>
+                  </span>
+                ) : (
+                  <span>Multiplayer Ready · Sign in with Google to sync live drivers</span>
+                )}
+              </div>
+              {multiplayerInfo?.status === 'connected' || multiplayerInfo?.status === 'connecting' ? (
+                <button
+                  type="button"
+                  onClick={onMultiplayerSignOut}
+                  className="px-2.5 py-1 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300 font-semibold cursor-pointer flex items-center gap-1"
+                >
+                  <LogOut className="w-3 h-3" />
+                  Sign Out
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onMultiplayerSignIn}
+                  className="px-3 py-1 rounded-md border border-sky-400/70 bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 font-bold cursor-pointer flex items-center gap-1.5"
+                >
+                  <LogIn className="w-3 h-3" />
+                  Join Multiplayer
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -488,8 +546,195 @@ export const GameHud: React.FC<GameHudProps> = ({
         )}
       </div>
 
-      {/* Top-Right: Compact Telemetry Stats & Terrain Generator Button */}
+      {/* Top-Right: Multiplayer, Terrain Generator & Telemetry Stats */}
       <div className="fixed top-4 right-4 flex items-center gap-2">
+        <div className="relative pointer-events-auto">
+          <button
+            type="button"
+            onClick={() => {
+              if (!multiplayerOpen && multiplayerInfo?.driverName) {
+                setNameInput(multiplayerInfo.driverName);
+              }
+              setRoomInput(multiplayerRoomId);
+              setMultiplayerOpen((o) => !o);
+            }}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold shadow-xl transition-colors cursor-pointer ${
+              multiplayerInfo?.status === 'connected'
+                ? 'border-emerald-500/70 bg-slate-950/92 hover:bg-emerald-950/80 text-emerald-300'
+                : 'border-sky-500/70 bg-slate-950/92 hover:bg-sky-950/80 text-sky-300'
+            }`}
+            title="Multiplayer Lobby & Room Settings"
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>
+              {multiplayerInfo?.status === 'connected'
+                ? `${multiplayerInfo.peers.length + 1} Live`
+                : multiplayerInfo?.status === 'connecting'
+                  ? 'Syncing...'
+                  : 'Multiplayer'}
+            </span>
+          </button>
+
+          {multiplayerOpen && (
+            <div className="absolute right-0 top-full mt-2 w-80 rounded-xl border border-slate-700 bg-slate-950/95 p-3.5 shadow-2xl space-y-3 z-30">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-100">
+                  <Users className="w-4 h-4 text-sky-400" />
+                  <span>Live Multiplayer</span>
+                </div>
+                <span className="text-[11px] font-mono-num text-slate-400">
+                  {multiplayerInfo?.status === 'connected'
+                    ? `${multiplayerInfo.peers.length + 1} in room`
+                    : 'Not signed in'}
+                </span>
+              </div>
+
+              {multiplayerInfo?.errorMessage && (
+                <div className="rounded-lg border border-rose-500/50 bg-rose-950/40 px-2.5 py-1.5 text-[11px] text-rose-200">
+                  {multiplayerInfo.errorMessage}
+                </div>
+              )}
+
+              {multiplayerInfo?.status === 'offline-auth' || !multiplayerInfo ? (
+                <div className="space-y-2">
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    Sign in with Google to drive in real time alongside other players, show your custom paint/McDelivery car, and share rooms.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onMultiplayerSignIn}
+                    className="w-full flex items-center justify-center gap-2 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-extrabold cursor-pointer transition-colors"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    Sign in with Google
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px] bg-slate-900/90 border border-slate-800 rounded-lg px-2.5 py-1.5">
+                    <span className="text-emerald-300 font-semibold truncate">
+                      Signed in as {multiplayerInfo.driverName}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onMultiplayerSignOut}
+                      className="text-slate-400 hover:text-rose-300 font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      <LogOut className="w-3 h-3" />
+                      Out
+                    </button>
+                  </div>
+
+                  {/* Driver Display Name */}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (nameInput.trim()) onChangeDriverName(nameInput);
+                    }}
+                    className="flex gap-1.5"
+                  >
+                    <input
+                      type="text"
+                      maxLength={32}
+                      value={nameInput}
+                      onChange={(e) => setNameInput(e.target.value)}
+                      placeholder="Driver name"
+                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 text-xs text-slate-100 focus:outline-none focus:border-sky-400"
+                    />
+                    <button
+                      type="submit"
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 cursor-pointer"
+                    >
+                      Set
+                    </button>
+                  </form>
+
+                  {/* Room Switcher */}
+                  <div className="space-y-1.5">
+                    <div className="flex gap-1 flex-wrap">
+                      {['apex-global-room', 'mcdonalds-meet', 'drift-arena'].map(
+                        (presetRoom) => (
+                          <button
+                            key={presetRoom}
+                            type="button"
+                            onClick={() => {
+                              setRoomInput(presetRoom);
+                              onChangeMultiplayerRoom(presetRoom);
+                            }}
+                            className={`px-2 py-1 rounded-md border text-[10px] font-mono-num font-bold cursor-pointer transition-colors ${
+                              multiplayerRoomId === presetRoom
+                                ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                                : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            {presetRoom}
+                          </button>
+                        )
+                      )}
+                    </div>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (roomInput.trim()) onChangeMultiplayerRoom(roomInput);
+                      }}
+                      className="flex gap-1.5"
+                    >
+                      <input
+                        type="text"
+                        maxLength={48}
+                        value={roomInput}
+                        onChange={(e) => setRoomInput(e.target.value)}
+                        placeholder="Custom room code"
+                        className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 text-xs font-mono-num text-slate-100 focus:outline-none focus:border-sky-400"
+                      />
+                      <button
+                        type="submit"
+                        className="px-2.5 py-1.5 rounded-lg border border-sky-500/60 bg-sky-500/20 hover:bg-sky-500/30 text-xs font-bold text-sky-200 cursor-pointer"
+                      >
+                        Join
+                      </button>
+                    </form>
+                  </div>
+
+                  {/* Active Drivers List */}
+                  <div className="border-t border-slate-800 pt-2 space-y-1 max-h-36 overflow-y-auto">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      Drivers in {multiplayerInfo.roomId}
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] bg-sky-500/10 border border-sky-500/30 rounded-md px-2 py-1">
+                      <span className="font-bold text-sky-200 truncate">
+                        {multiplayerInfo.driverName} (You)
+                      </span>
+                      <span className="font-mono-num text-slate-300">
+                        {telemetry.speedKmh} km/h · {telemetry.totalScore} pts
+                      </span>
+                    </div>
+                    {multiplayerInfo.peers.length === 0 ? (
+                      <div className="text-[11px] text-slate-500 py-1">
+                        No other drivers in this room yet. Open another tab or share the room code!
+                      </div>
+                    ) : (
+                      multiplayerInfo.peers.map((peer) => (
+                        <div
+                          key={peer.id}
+                          className="flex items-center justify-between text-[11px] bg-slate-900/70 border border-slate-800 rounded-md px-2 py-1"
+                        >
+                          <span className="font-semibold text-slate-200 truncate">
+                            {peer.name}
+                          </span>
+                          <span className="font-mono-num text-slate-400">
+                            {Math.round(peer.speedKmh)} km/h · {peer.score} pts
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
         <button
           type="button"
           onClick={onOpenTerrainGenerator}
@@ -521,29 +766,57 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       </div>
 
-      {/* Vehicle Steal / Enter / Summon, House Entry/Exit & NPC Talk Action Prompt Bar */}
+      {/* Vehicle Steal / Enter / Summon, McDonald's Order, House Entry/Exit & NPC Talk Action Prompt Bar */}
       {phase === 'playing' &&
-        !telemetry.inVehicle &&
-        (telemetry.inHouse ||
-          telemetry.nearHouseDoorLabel ||
-          telemetry.nearNpcName ||
-          telemetry.nearVehicle ||
-          telemetry.stealableCarName ||
-          telemetry.distanceToVehicleM > 8) && (
+        ((telemetry.inVehicle && telemetry.nearDriveThru) ||
+          (!telemetry.inVehicle &&
+            (telemetry.inHouse ||
+              telemetry.nearHouseDoorLabel ||
+              telemetry.nearNpcName ||
+              telemetry.nearVehicle ||
+              telemetry.stealableCarName ||
+              telemetry.distanceToVehicleM > 8))) && (
           <div className="pointer-events-auto fixed bottom-24 left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-2">
-            {telemetry.inHouse ? (
-              <button
-                type="button"
-                onClick={onExitHouse}
-                className="flex items-center gap-2 px-4 py-2 rounded-lg border border-amber-400 bg-slate-950/95 hover:bg-amber-500/20 text-amber-300 text-xs font-bold shadow-2xl cursor-pointer transition-colors"
-              >
-                <DoorOpen className="w-4 h-4 text-amber-400" />
-                <span>
-                  {telemetry.nearHouseExit
-                    ? 'Press E · Exit House'
-                    : 'Leave House (or walk to welcome mat)'}
-                </span>
-              </button>
+            {telemetry.inVehicle ? (
+              telemetry.nearDriveThru && (
+                <button
+                  type="button"
+                  onClick={onInteractNpc}
+                  className="flex items-center gap-2 px-4 py-2 rounded-lg border-2 border-amber-400 bg-red-950/95 hover:bg-red-900 text-amber-300 text-xs font-extrabold shadow-2xl cursor-pointer transition-colors"
+                >
+                  <Utensils className="w-4 h-4 text-amber-400" />
+                  <span>
+                    Press E · Order McDonald&apos;s Drive-Thru (+350 + McNitro)
+                  </span>
+                </button>
+              )
+            ) : telemetry.inHouse ? (
+              <>
+                {telemetry.nearFoodCounter && (
+                  <button
+                    type="button"
+                    onClick={onInteractNpc}
+                    className="flex items-center gap-2 px-4 py-2 rounded-lg border-2 border-amber-400 bg-red-950/95 hover:bg-red-900 text-amber-300 text-xs font-extrabold shadow-2xl cursor-pointer transition-colors"
+                  >
+                    <Utensils className="w-4 h-4 text-amber-400" />
+                    <span>
+                      Press E · Order at McDonald&apos;s Counter (+250 PTS)
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onExitHouse}
+                  className="flex items-center gap-2 px-4 py-2 rounded-lg border border-amber-400 bg-slate-950/95 hover:bg-amber-500/20 text-amber-300 text-xs font-bold shadow-2xl cursor-pointer transition-colors"
+                >
+                  <DoorOpen className="w-4 h-4 text-amber-400" />
+                  <span>
+                    {telemetry.nearHouseExit
+                      ? 'Press E · Exit Building'
+                      : 'Leave Building (or walk to welcome mat)'}
+                  </span>
+                </button>
+              </>
             ) : (
               <>
                 {telemetry.nearHouseDoorLabel && (
@@ -623,11 +896,29 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
+      {/* McDonald's Order Toast Banner */}
+      {telemetry.foodToast && (
+        <div
+          className={`fixed left-1/2 -translate-x-1/2 rounded-lg border-2 border-amber-400 bg-red-950/95 px-4 py-2 shadow-2xl flex items-center gap-2.5 ${
+            telemetry.lastLandmarkToast ? 'top-32' : 'top-20'
+          }`}
+        >
+          <Utensils className="w-4 h-4 text-amber-400" />
+          <span className="text-xs font-extrabold text-amber-200">
+            {telemetry.foodToast}
+          </span>
+        </div>
+      )}
+
       {/* NPC Dialogue Toast */}
       {npcDialogue && (
         <div
           className={`fixed left-1/2 -translate-x-1/2 max-w-md rounded-xl border border-sky-400/70 bg-slate-950/95 px-4 py-2.5 shadow-2xl flex items-start gap-2.5 ${
-            telemetry.lastLandmarkToast ? 'top-32' : 'top-20'
+            telemetry.lastLandmarkToast && telemetry.foodToast
+              ? 'top-44'
+              : telemetry.lastLandmarkToast || telemetry.foodToast
+                ? 'top-32'
+                : 'top-20'
           }`}
         >
           <MessageSquare className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
